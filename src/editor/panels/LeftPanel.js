@@ -55,9 +55,7 @@ class LeftPanel {
    * @returns {void}
    */
   clickFHPath () {
-    if (this.updateLeftPanel('tool_fhpath')) {
-      this.editor.svgCanvas.setMode('fhpath')
-    }
+    this.clickStrokeTool('tool_fhpath', 'fhpath')
   }
 
   /**
@@ -65,8 +63,26 @@ class LeftPanel {
    * @returns {void}
    */
   clickLine () {
-    if (this.updateLeftPanel('tool_line')) {
-      this.editor.svgCanvas.setMode('line')
+    this.clickStrokeTool('tool_line', 'line')
+  }
+
+  /**
+   * @param {string} id Toolbar button ID
+   * @param {string} mode Canvas drawing mode
+   * @returns {void}
+   */
+  clickStrokeTool (id, mode) {
+    const button = $id(id)
+    if (button.disabled) return
+
+    const { svgCanvas, bottomPanel } = this.editor
+    const { stroke } = svgCanvas.getStyle()
+    const needsStroke = !stroke || stroke === 'none'
+    if (needsStroke) svgCanvas.clearSelection()
+
+    if (this.updateLeftPanel(id)) {
+      svgCanvas.setMode(mode)
+      if (needsStroke) bottomPanel.restoreDrawingStroke()
     }
   }
 

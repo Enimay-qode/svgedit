@@ -99,18 +99,8 @@ class BottomPanel {
       'tool_path'
     ]
 
-    if (bNoStroke) {
-      buttonsNeedingStroke.forEach(btn => {
-        // if btn is pressed, change to select button
-        if ($id(btn).pressed) {
-          this.editor.leftPanel.clickSelect()
-        }
-        $id(btn).disabled = true
-      })
-    } else {
-      buttonsNeedingStroke.forEach(btn => {
-        $id(btn).disabled = false
-      })
+    if (bNoStroke && buttonsNeedingStroke.some(id => $id(id).pressed)) {
+      this.editor.leftPanel.clickSelect()
     }
     if (bNoStroke && bNoFill) {
       buttonsNeedingFillAndStroke.forEach(btn => {
@@ -132,6 +122,26 @@ class BottomPanel {
         nostroke: bNoStroke
       }
     )
+  }
+
+  /**
+   * Give tools that draw open strokes a visible drawing color.
+   * @returns {void}
+   */
+  restoreDrawingStroke () {
+    const { svgCanvas, configObj } = this.editor
+    const color = configObj.curConfig.initStroke.color
+    const paint = new jGraduate.Paint({
+      alpha: 100,
+      solidColor: color && color !== 'none' ? color : '000000'
+    })
+    svgCanvas.setStrokePaint(paint)
+    $id('stroke_color').setPaint(paint)
+    if (!(Number.parseFloat(svgCanvas.getStrokeWidth()) > 0)) {
+      svgCanvas.setStrokeWidth(1)
+      $id('stroke_width').value = 1
+    }
+    this.updateToolButtonState()
   }
 
   /**
