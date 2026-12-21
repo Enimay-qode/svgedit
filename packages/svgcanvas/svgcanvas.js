@@ -168,7 +168,11 @@ class SvgCanvas {
       // Default configuration options
       show_outside_canvas: true,
       selectNew: true,
-      dimensions: [640, 480]
+      dimensions: [640, 480],
+      initFill: { color: 'FF0000', opacity: 1 },
+      initStroke: { width: 5, color: '000000', opacity: 1 },
+      text: { stroke_width: 0, font_size: 24, font_family: 'Serif' },
+      initOpacity: 1
     }
     // Update config with new one if given
     if (config) {
