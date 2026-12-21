@@ -200,78 +200,85 @@ test.describe('Regression issues', () => {
     expect(Math.abs(afterMoveBBox.height - initialBBox.height)).toBeLessThan(5)
   })
 
-  test('issue 391: selection box position after ungrouping and path edit', async ({ page }) => {
-    // This tests the fix for issue #391 where selection boxes and path edit points
-    // were not at correct positions after ungrouping and double-clicking to edit a path
-    // Uses a simplified version of a complex SVG with nested groups
+  test('issue 391: moved path opens with its grips on all four nodes', async ({ page }) => {
     await setSvgSource(page, `<svg width="640" height="480" xmlns="http://www.w3.org/2000/svg">
-      <g class="layer">
-        <title>Layer 1</title>
-        <g id="svg_1" transform="translate(100, 100)">
-          <path id="svg_2" d="M 0,0 L 50,0 L 50,50 L 0,50 Z" fill="#ff0000" stroke="#000000" stroke-width="2"/>
-          <path id="svg_3" d="M 60,0 L 110,0 L 110,50 L 60,50 Z" fill="#00ff00" stroke="#000000" stroke-width="2"/>
+      <g class="layer"><title>Layer 1</title>
+        <g id="svg_2" transform="translate(35 25)">
+          <path id="svg_1" d="M 120 100 L 250 100 L 250 200 L 120 200 Z" fill="red"/>
         </g>
       </g>
     </svg>`)
-
-    await page.waitForSelector('#svgroot', { timeout: 5000 })
-
-    // Select the group using force click to bypass svgroot intercept
-    const group = page.locator('#svg_1')
-    await group.click({ force: true })
-
-    // Ungroup using keyboard shortcut Ctrl+Shift+G
-    await page.keyboard.press('Control+Shift+g')
-
-    // Wait for ungrouping to complete
-    await page.waitForTimeout(300)
-
-    // Select the first path
-    const path = page.locator('#svg_2')
-    await path.click({ force: true })
-
-    // Wait for selection to be processed
-    await page.waitForTimeout(200)
-
-    // Get the path's screen position
-    const pathBBox = await path.evaluate(el => {
-      const rect = el.getBoundingClientRect()
-      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, cx: rect.x + rect.width / 2, cy: rect.y + rect.height / 2 }
-    })
-
-    // Verify the path still has reasonable coordinates after ungrouping
-    // The path should now have its transform baked in (translated by 100,100)
-    expect(pathBBox.width).toBeGreaterThan(0)
-    expect(pathBBox.height).toBeGreaterThan(0)
-
-    // Double-click to enter path edit mode
-    await path.dblclick({ force: true })
-
-    // Wait for path edit mode
-    await page.waitForTimeout(300)
-
-    // Check for path point grips (pointgrip_0 is the first control point)
-    const pointGrip = page.locator('#pathpointgrip_0')
-    const pointGripVisible = await pointGrip.isVisible().catch(() => false)
-
-    // If path edit mode activated, verify control point positions
-    if (pointGripVisible) {
-      const pointGripBBox = await pointGrip.evaluate(el => {
-        const rect = el.getBoundingClientRect()
-        return { x: rect.x, y: rect.y }
+    const path = page.locator('#svg_1')
+    await path.click()
+    await page.locator('#tool_ungroup').click()
+    await expect(page.locator('#svg_2')).toHaveCount(0)
+    await page.evaluate(() => window.svgEditor.svgCanvas.setConfig({ gridSnapping: false }))
+    const before = await path.boundingBox()
+    const x = before.x + before.width / 2
+    const y = before.y + before.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 37, y + 23, { steps: 5 })
+    await page.mouse.up()
+    const after = await path.boundingBox()
+    expect(after.x - before.x).toBeCloseTo(37, 0)
+    expect(after.y - before.y).toBeCloseTo(23, 0)
+    await path.dblclick()
+    await expect.poll(() => page.evaluate(() => window.svgEditor.svgCanvas.getMode()), { timeout: 2000 }).toBe('pathedit')
+    const grips = page.locator('circle[id^="pathpointgrip_"]:visible')
+    await expect(grips).toHaveCount(4)
+    const expected = await path.evaluate(el => {
+      const matrix = el.getScreenCTM()
+      return [0, 130, 230, 360].map(distance => {
+        const point = el.getPointAtLength(distance).matrixTransform(matrix)
+        return { x: point.x, y: point.y }
       })
-
-      // The first point should be near the top-left of the path
-      // After ungrouping with translate(100,100), the path moves
-      // Allow reasonable tolerance
-      const tolerance = 100
-      expect(Math.abs(pointGripBBox.x - pathBBox.x)).toBeLessThan(tolerance)
-      expect(Math.abs(pointGripBBox.y - pathBBox.y)).toBeLessThan(tolerance)
+    })
+    const actual = await grips.evaluateAll(nodes => nodes.map(node => {
+      const box = node.getBoundingClientRect()
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }))
+    for (const point of expected) {
+      const distance = Math.min(...actual.map(grip => Math.hypot(grip.x - point.x, grip.y - point.y)))
+      expect(distance).toBeLessThan(1)
     }
+  })
 
-    // Verify the path's d attribute was updated correctly after ungrouping
-    const dAttr = await path.getAttribute('d')
-    expect(dAttr).toBeTruthy()
+  test('issue 390: marquee outlines surround both shapes after ungrouping', async ({ page }) => {
+    await setSvgSource(page, `<svg width="640" height="480" xmlns="http://www.w3.org/2000/svg">
+      <g class="layer"><title>Layer 1</title>
+        <g id="svg_1" transform="translate(75 50) scale(1.2)">
+          <rect id="svg_2" x="70" y="80" width="70" height="50" fill="red"/>
+          <rect id="svg_3" x="170" y="90" width="50" height="60" fill="blue"/>
+        </g>
+      </g>
+    </svg>`)
+    await page.locator('#svg_2').click()
+    await page.locator('#tool_ungroup').click()
+    await expect(page.locator('#svg_1')).toHaveCount(0)
+    const first = await page.locator('#svg_2').boundingBox()
+    const second = await page.locator('#svg_3').boundingBox()
+    await page.mouse.click(first.x - 25, first.y - 25)
+    await page.mouse.move(first.x - 15, first.y - 15)
+    await page.mouse.down()
+    await page.mouse.move(second.x + second.width + 15, second.y + second.height + 15, { steps: 5 })
+    await page.mouse.up()
+    const snapshot = await page.evaluate(() => ({
+      selected: window.svgEditor.svgCanvas.getSelectedElements().filter(Boolean).map(el => el.id).sort(),
+      outlines: [...document.querySelectorAll('[id^="selectedBox"]')]
+        .map(el => el.getBoundingClientRect().toJSON())
+        .filter(bounds => bounds.width > 0)
+        .sort((a, b) => a.left - b.left)
+    }))
+    expect(snapshot.selected).toEqual(['svg_2', 'svg_3'])
+    expect(snapshot.outlines).toHaveLength(2)
+    for (const [index, bounds] of [first, second].entries()) {
+      const outline = snapshot.outlines[index]
+      expect(Math.abs(outline.left - bounds.x)).toBeLessThan(3)
+      expect(Math.abs(outline.top - bounds.y)).toBeLessThan(3)
+      expect(Math.abs(outline.right - bounds.x - bounds.width)).toBeLessThan(3)
+      expect(Math.abs(outline.bottom - bounds.y - bounds.height)).toBeLessThan(3)
+    }
   })
 
   test('issue 1107: path grips follow a matrix transform when editing nodes', async ({ page }) => {
