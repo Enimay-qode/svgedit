@@ -91,6 +91,76 @@ as well as the functions that should be run when certain events take place.
 The "Hello World" extension also demonstrates internationalization (see
 the next section).
 
+## Loading images and other extension assets
+
+With `userExtensions`, SVG-Edit imports the JavaScript entry you
+configure. Serve the rest of the extension's build output beside that
+entry, keeping its directory layout. For example, if the editor page
+is under `/editor/`, you could serve this output beneath it:
+
+```text
+editor/
+  index.html
+  custom-extensions/
+    asset-demo/
+      index.js
+      badge.svg
+      labels.json
+```
+
+In the code that creates `svgEditor`, configure the extension before
+calling `init()`. Resolve the entry against the editor page so the
+same setup works when the editor is hosted under a subdirectory.
+
+```js
+svgEditor.setConfig({
+  userExtensions: [{
+    pathName: new URL('./custom-extensions/asset-demo/index.js', document.baseURI).href
+  }]
+})
+svgEditor.init()
+```
+
+Inside the extension, resolve the files against `import.meta.url`,
+the URL of the extension module. A relative URL assigned directly to
+an HTML image or passed to `fetch()` would instead resolve against
+the editor page.
+
+```js
+export default {
+  name: 'asset-demo',
+  async init () {
+    const imageUrl = new URL('./badge.svg', import.meta.url)
+    const response = await fetch(new URL('./labels.json', import.meta.url))
+    if (!response.ok) throw new Error(`Could not load labels: ${response.status}`)
+    const { badgeLabel } = await response.json()
+    return {
+      callback () {
+        const badge = new Image(24, 24)
+        badge.src = imageUrl.href
+        badge.alt = badgeLabel
+        document.getElementById('tools_left').append(badge)
+      }
+    }
+  }
+}
+```
+
+For the example, `labels.json` contains the image's alternative text:
+
+```json
+{
+  "badgeLabel": "Demo badge"
+}
+```
+
+If a bundler emits asset filenames for imports, serve the full output.
+Resolve a relative emitted filename against `import.meta.url` as
+above. Inline data URLs already contain their own data. SVG-Edit's
+`<se-button>` icon uses the editor's configured `imgPath` for a
+relative `src`, whereas the example uses a plain HTML image whose
+URL you control.
+
 ## Internationalization of extensions
 
 The locale files for extensions (which need translation as with the main
