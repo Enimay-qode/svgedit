@@ -317,39 +317,122 @@ test.describe('Regression issues', () => {
     expect(moved.y).toBeCloseTo(start.y + 20, 0)
   })
 
-  test('issue 404: border width during resize at zoom', async ({ page }) => {
-    // This tests the fix for issue #404 where border width appeared incorrect
-    // during resize when zoom was not at 100%
+  test('issue 404: skips stroke compensation when resize can bake an existing transform into the rectangle', async ({ page }) => {
     await setSvgSource(page, `<svg width="640" height="480" xmlns="http://www.w3.org/2000/svg">
       <g class="layer">
         <title>Layer 1</title>
-        <rect id="svg_1" x="100" y="100" width="200" height="150" fill="#00ff00" stroke="#000000" stroke-width="10"/>
+        <rect id="svg_1" x="120" y="100" width="160" height="100"
+          transform="scale(1.4)" fill="green" stroke="blue" stroke-width="40"/>
       </g>
     </svg>`)
-
-    await page.waitForSelector('#svgroot', { timeout: 5000 })
-
-    // Set zoom to 150%
-    await page.evaluate(() => {
-      window.svgEditor.svgCanvas.setZoom(1.5)
-    })
-
-    // Wait for zoom to apply
-    await page.waitForTimeout(200)
-
-    // Select the rectangle
     const rect = page.locator('#svg_1')
-    await rect.click({ force: true })
-
-    // Get the initial stroke-width
-    const initialStrokeWidth = await rect.getAttribute('stroke-width')
-    expect(initialStrokeWidth).toBe('10')
-
-    // After any interaction, stroke-width should remain constant
-    await page.keyboard.press('ArrowRight')
-    await page.waitForTimeout(100)
-
-    const afterMoveStrokeWidth = await rect.getAttribute('stroke-width')
-    expect(afterMoveStrokeWidth).toBe('10')
+    await rect.click()
+    const handle = await page.locator('#selectorGrip_resize_se').boundingBox()
+    const x = handle.x + handle.width / 2
+    const y = handle.y + handle.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 60, y - 40, { steps: 4 })
+    await expect(rect).toHaveCSS('vector-effect', 'none')
+    await page.mouse.up()
+    await expect(rect).toHaveAttribute('stroke-width', '40')
   })
+
+  for (const [zoom, cssZoom] of [[100, 1], [150, 1], [150, 1.25]]) {
+    test(`issue 404: stroke width stays constant at ${zoom}% canvas zoom and ${cssZoom}× CSS zoom`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width: 1440, height: 1000 })
+      await setSvgSource(page, `<svg width="640" height="480" xmlns="http://www.w3.org/2000/svg">
+        <g class="layer">
+          <title>Layer 1</title>
+          <rect id="svg_1" x="180" y="160" width="200" height="140" fill="#00ff00" stroke="#0000ff" stroke-width="40"/>
+        </g>
+      </svg>`)
+      await page.evaluate(({ zoom, cssZoom }) => {
+        document.getElementById('svgcanvas').style.zoom = cssZoom
+        window.svgEditor.bottomPanel.changeZoom(zoom)
+        window.svgEditor.svgCanvas.setConfig({ gridSnapping: false })
+      }, { zoom, cssZoom })
+      const rect = page.locator('#svg_1')
+      await rect.click()
+      const originalStyle = zoom === 150 ? 'stroke-linejoin: round' : null
+      if (originalStyle) {
+        await rect.evaluate((element, style) => element.setAttribute('style', style), originalStyle)
+      }
+      const geometry = () => rect.evaluate(el => {
+        const box = el.getBBox()
+        const matrix = el.getScreenCTM()
+        const topLeft = new DOMPoint(box.x, box.y).matrixTransform(matrix)
+        return { x: topLeft.x, y: topLeft.y, width: box.width * matrix.a, height: box.height * matrix.d }
+      })
+      const before = await geometry()
+      expect(before.width).toBeCloseTo(200 * zoom * cssZoom / 100, 0)
+      const grip = page.locator('#selectorGrip_resize_se')
+      await expect(grip).toBeVisible()
+      const handle = await grip.boundingBox()
+
+      const strokeWidth = async (box, stage) => {
+        const sample = await page.screenshot({
+          clip: { x: Math.floor(box.x + box.width / 4), y: Math.floor(box.y) - 45, width: 1, height: 90 },
+          scale: 'css'
+        })
+        await testInfo.attach(stage, { body: sample, contentType: 'image/png' })
+        return page.evaluate(async encoded => {
+          const image = new Image()
+          image.src = 'data:image/png;base64,' + encoded
+          await image.decode()
+          const canvas = document.createElement('canvas')
+          canvas.width = image.width
+          canvas.height = image.height
+          const context = canvas.getContext('2d')
+          context.drawImage(image, 0, 0)
+          const pixels = context.getImageData(0, 0, image.width, image.height).data
+          let strokePixels = 0
+          for (let i = 0; i < pixels.length; i += 4) {
+            if (pixels[i] < 30 && pixels[i + 1] < 30 && pixels[i + 2] > 225) strokePixels++
+          }
+          return strokePixels
+        }, sample.toString('base64'))
+      }
+
+      const initialStroke = await strokeWidth(before, 'before')
+      const x = handle.x + handle.width / 2
+      const y = handle.y + handle.height / 2
+      const proportional = zoom === 100
+      await page.mouse.move(x, y)
+      if (proportional) await page.keyboard.down('Shift')
+      await page.mouse.down()
+      await page.mouse.move(x - before.width / 3, y - before.height / 5, { steps: 5 })
+      const during = await geometry()
+      const previewStroke = await strokeWidth(during, 'during')
+      const { drawing, clipboard } = await page.evaluate(() => {
+        const canvas = window.svgEditor.svgCanvas
+        canvas.copySelectedElements()
+        return { drawing: canvas.getSvgString(), clipboard: sessionStorage.getItem(canvas.getClipboardID()) }
+      })
+      expect(drawing).not.toContain('non-scaling-stroke')
+      expect(clipboard).toContain('svg_1')
+      expect(clipboard).not.toContain('non-scaling-stroke')
+      await page.mouse.up()
+      if (proportional) await page.keyboard.up('Shift')
+      const after = await geometry()
+      const finalStroke = await strokeWidth(after, 'after')
+      expect(await rect.getAttribute('style')).toBe(originalStyle)
+      await expect(rect).toHaveAttribute('stroke-width', '40')
+
+      expect(during.width).toBeLessThan(before.width)
+      expect(after.width).toBeCloseTo(during.width, 0)
+      expect(Math.abs(initialStroke - 40 * zoom * cssZoom / 100)).toBeLessThanOrEqual(1)
+      expect(Math.abs(finalStroke - initialStroke)).toBeLessThanOrEqual(1)
+      expect(Math.abs(previewStroke - initialStroke),
+        `Preview painted ${previewStroke}px of stroke, compared with ${initialStroke}px before the drag`
+      ).toBeLessThanOrEqual(1)
+
+      await page.locator('#tool_undo').click()
+      expect((await geometry()).width).toBeCloseTo(before.width, 0)
+      expect(await rect.getAttribute('style')).toBe(originalStyle)
+      await page.locator('#tool_redo').click()
+      expect((await geometry()).width).toBeCloseTo(after.width, 0)
+      expect(await rect.getAttribute('style')).toBe(originalStyle)
+    })
+  }
 })

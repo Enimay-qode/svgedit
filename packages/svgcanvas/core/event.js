@@ -28,6 +28,45 @@ const {
 
 let svgCanvas = null
 let moveSelectionThresholdReached = false
+let resizeStrokePreview = null
+
+const startResizeStrokePreview = (element) => {
+  if (element.localName !== 'rect' || !element.id || !globalThis.CSS?.escape) return
+  const style = getComputedStyle(element)
+  const width = Number.parseFloat(style.strokeWidth)
+  // Existing element transforms can be baked into the geometry on mouseup.
+  if (element.transform.baseVal.numberOfItems || style.transform !== 'none') return
+  if (element.style.getPropertyPriority('stroke-width') || element.style.getPropertyPriority('vector-effect')) return
+  if (style.stroke === 'none' || style.vectorEffect !== 'none' ||
+      style.strokeDasharray !== 'none' || !style.strokeWidth.endsWith('px') || !(width > 0)) return
+
+  const screen = element.getScreenCTM()
+  const root = svgCanvas.getSvgRoot().getScreenCTM()
+  if (!screen || !root) return
+  // The preview stroke is in root SVG units. CSS transforms on the editor still apply to it.
+  const matrix = root.inverse().multiply(screen)
+  const scale = Math.hypot(matrix.a, matrix.b)
+  const otherScale = Math.hypot(matrix.c, matrix.d)
+  const dot = matrix.a * matrix.c + matrix.b * matrix.d
+  // A single screen-space width can only reproduce the original stroke under a uniform transform.
+  if (!Number.isFinite(scale) || scale === 0 || Math.abs(scale - otherScale) > scale * 1e-6 ||
+      Math.abs(dot) > scale * otherScale * 1e-6) return
+
+  // Keep preview CSS outside the drawing so copies and exports cannot retain it.
+  const rule = document.createElementNS(svgCanvas.NS.SVG, 'style')
+  const contentId = CSS.escape(svgCanvas.getSvgContent().id)
+  rule.textContent = `#${contentId} #${CSS.escape(element.id)} { vector-effect: non-scaling-stroke !important; stroke-width: ${width * scale}px !important; }`
+  svgCanvas.getSvgRoot().append(rule)
+  resizeStrokePreview = { element, rule }
+}
+
+const restoreResizeStrokePreview = () => {
+  if (!resizeStrokePreview) return
+  const { element, rule } = resizeStrokePreview
+  resizeStrokePreview = null
+  rule.remove()
+  return element
+}
 
 /**
 * @function module:undo.init
@@ -612,6 +651,7 @@ const mouseUpEvent = (evt) => {
   const didMoveSelection = moveSelectionThresholdReached || Boolean(svgCanvas.dragStartTransforms)
   moveSelectionThresholdReached = false
   if (evt.button === 2) { return }
+  const restoredResizeStroke = restoreResizeStrokePreview()
   if (!svgCanvas.getStarted()) { return }
 
   svgCanvas.textActions.init()
@@ -752,9 +792,8 @@ const mouseUpEvent = (evt) => {
           }
         } // no change in mouse position
 
-        // Remove non-scaling stroke
         const elem = selectedElements[0]
-        if (elem) {
+        if (elem && elem !== restoredResizeStroke) {
           elem.removeAttribute('style')
 
           // we don't remove the style elements for contents of foreignObjects
@@ -1206,6 +1245,7 @@ const mouseDownEvent = (evt) => {
       break
     case 'resize': {
       if (!tlist) { break }
+      startResizeStrokePreview(mouseTarget)
       svgCanvas.setStarted(true)
       svgCanvas.setStartX(x)
       svgCanvas.setStartY(y)
