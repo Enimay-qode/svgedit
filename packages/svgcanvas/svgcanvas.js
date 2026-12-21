@@ -169,6 +169,7 @@ class SvgCanvas {
       show_outside_canvas: true,
       selectNew: true,
       dimensions: [640, 480],
+      baseUnit: 'px',
       initFill: { color: 'FF0000', opacity: 1 },
       initStroke: { width: 5, color: '000000', opacity: 1 },
       text: { stroke_width: 0, font_size: 24, font_family: 'Serif' },

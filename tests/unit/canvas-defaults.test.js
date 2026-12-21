@@ -23,7 +23,9 @@ describe('standalone SVG canvas defaults', () => {
       stroke_width: 5,
       opacity: 1
     })
-    expect(canvas.getSvgString()).toContain('<svg')
+    const svg = new DOMParser().parseFromString(canvas.getSvgString(), 'image/svg+xml').documentElement
+    expect(svg.getAttribute('width')).toBe('640')
+    expect(svg.getAttribute('height')).toBe('480')
   })
 
   it('fills in the missing properties of a partial configuration', () => {
