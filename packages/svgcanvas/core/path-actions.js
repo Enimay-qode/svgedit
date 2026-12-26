@@ -38,10 +38,19 @@ export const init = (canvas) => {
  * @param {SVGPathElement} pth - the path to convert
  * @param {boolean} toRel - true of convert to relative
  * @param {Integer} [digits] - Precision of the canvas being saved
+ * @param {boolean} [roundEndpoints] - Round absolute points before writing relative commands
  * @returns {string}
  */
-export const convertPath = (pth, toRel, digits) => {
+export const convertPath = (pth, toRel, digits, roundEndpoints = false) => {
   const pathDSegment = createPathDSegment(digits)
+  // Rounding each relative step independently can erase a run of short lines.
+  // Keep curx/cury exact and measure each point from the emitted start instead.
+  const point = toRel && roundEndpoints
+    ? (x, y, startX, startY) => [
+        shortFloat(startX + x, digits) - shortFloat(startX, digits),
+        shortFloat(startY + y, digits) - shortFloat(startY, digits)
+      ]
+    : (x, y) => [x, y]
   const { pathSegList } = pth
   const len = pathSegList.numberOfItems
   let curx = 0; let cury = 0
@@ -50,6 +59,8 @@ export const convertPath = (pth, toRel, digits) => {
 
   for (let i = 0; i < len; ++i) {
     const seg = pathSegList.getItem(i)
+    const startX = curx
+    const startY = cury
     // if these properties are not in the segment, set them to zero
     let x = seg.x || 0
     let y = seg.y || 0
@@ -87,7 +98,7 @@ export const convertPath = (pth, toRel, digits) => {
           letter = 'L'
         }
         // Convert to "line" for easier editing
-        d += pathDSegment(letter, [[x, y]])
+        d += pathDSegment(letter, [point(x, y, startX, startY)])
         break
       case 'V': // absolute vertical line (V)
         y -= cury
@@ -104,7 +115,7 @@ export const convertPath = (pth, toRel, digits) => {
           letter = 'L'
         }
         // Convert to "line" for easier editing
-        d += pathDSegment(letter, [[x, y]])
+        d += pathDSegment(letter, [point(x, y, startX, startY)])
         break
       case 'M': // absolute move (M)
       case 'L': // absolute line (L)
@@ -128,7 +139,7 @@ export const convertPath = (pth, toRel, digits) => {
         }
         if (letter === 'm' || letter === 'M') { lastM = [curx, cury] }
 
-        d += pathDSegment(letter, [[x, y]])
+        d += pathDSegment(letter, [point(x, y, startX, startY)])
         break
       case 'C': // absolute cubic (C)
         x -= curx; x1 -= curx; x2 -= curx
@@ -146,7 +157,7 @@ export const convertPath = (pth, toRel, digits) => {
           cury = y
           letter = 'C'
         }
-        d += pathDSegment(letter, [[x1, y1], [x2, y2], [x, y]])
+        d += pathDSegment(letter, [point(x1, y1, startX, startY), point(x2, y2, startX, startY), point(x, y, startX, startY)])
         break
       case 'Q': // absolute quad (Q)
         x -= curx; x1 -= curx
@@ -164,7 +175,7 @@ export const convertPath = (pth, toRel, digits) => {
           cury = y
           letter = 'Q'
         }
-        d += pathDSegment(letter, [[x1, y1], [x, y]])
+        d += pathDSegment(letter, [point(x1, y1, startX, startY), point(x, y, startX, startY)])
         break
       case 'A':
         x -= curx
@@ -187,7 +198,7 @@ export const convertPath = (pth, toRel, digits) => {
           toRel && digits !== undefined ? shortFloat(seg.angle, digits) : seg.angle,
           (seg.largeArcFlag ? 1 : 0),
           (seg.sweepFlag ? 1 : 0)
-        ], [x, y])
+        ], point(x, y, startX, startY))
         break
       case 'S': // absolute smooth cubic (S)
         x -= curx; x2 -= curx
@@ -205,7 +216,7 @@ export const convertPath = (pth, toRel, digits) => {
           cury = y
           letter = 'S'
         }
-        d += pathDSegment(letter, [[x2, y2], [x, y]])
+        d += pathDSegment(letter, [point(x2, y2, startX, startY), point(x, y, startX, startY)])
         break
     } // switch on path segment type
   } // for each segment
@@ -1262,8 +1273,8 @@ class PathActions {
   * @function module:path.pathActions.convertPath
   * @see module:path.convertPath
   */
-  convertPath (pth, toRel, digits) {
-    return convertPath(pth, toRel, digits)
+  convertPath (pth, toRel, digits, roundEndpoints) {
+    return convertPath(pth, toRel, digits, roundEndpoints)
   }
 }
 

@@ -328,7 +328,7 @@ const createSvgToString = canvas => (elem, indent, applyPrecision = false) => {
             attrVal = roundTransform(attrVal, getElementDigits(elem, transform))
           }
           if (isSvgAttribute && attr.localName === 'd') {
-            attrVal = canvas.pathActions.convertPath(elem, true, elemDigits)
+            attrVal = canvas.pathActions.convertPath(elem, true, elemDigits, validPrecision(geometry))
           }
           if (isSvgAttribute && validPrecision(geometry) && attr.localName === 'points') {
             attrVal = roundPoints(attrVal, elemDigits)
