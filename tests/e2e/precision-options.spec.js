@@ -113,3 +113,19 @@ for (const button of ['#tool_save', '#tool_save_as']) {
     await expect(stops.nth(1)).toHaveAttribute('offset', '0.501')
   })
 }
+
+test('rounding relative path segments keeps absolute endpoints aligned', async ({ page }) => {
+  await visitAndApproveStorage(page)
+  await setSvgSource(page, `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300">
+    <path id="segments" d="M10 30 H10.4 H10.8 H11.2 H11.6 H12" stroke="red"/>
+    <path id="curve" d="M10.4 20.4 c0.4 0 1.4 0 2.4 0 a3 4 0 0 1 2.4 0 z m0.4 0 v0.4"/>
+  </svg>`)
+  const result = await page.evaluate(() => {
+    const canvas = window.svgEditor.svgCanvas
+    const before = canvas.getSvgString()
+    canvas.setSvgOption('geometry_precision', 0)
+    const saved = new DOMParser().parseFromString(canvas.svgCanvasToString(true), 'image/svg+xml')
+    return [saved.getElementById('segments').getAttribute('d'), saved.getElementById('curve').getAttribute('d'), before === canvas.getSvgString()]
+  })
+  expect(result).toEqual(['m10,30l0,0l1,0l0,0l1,0l0,0', 'm10,20c1,0 2,0 3,0a3,4 0 0 1 2,0l-5,0zm1,0l0,1', true])
+})
